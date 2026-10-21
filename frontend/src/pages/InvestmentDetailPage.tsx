@@ -61,7 +61,7 @@ export function InvestmentDetailPage() {
       setSimContributionId(nextId);
       const nextContribution = data.contributions.find((c) => c.id === nextId);
       if (nextContribution && (!simAmount || !stillExists)) {
-        setSimAmount(nextContribution.amount);
+        setSimAmount(nextContribution.performance.netRedemptionValue);
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Erro ao carregar investimento');
@@ -159,7 +159,7 @@ export function InvestmentDetailPage() {
     const remaining = simulation.remainingPrincipal;
     const msg = simulation.fullRedemption
       ? `Confirmar resgate total deste aporte? O IOF e o IR serão descontados do rendimento.`
-      : `Confirmar resgate de ${formatCurrency(simulation.investedAmount)}? Restam ${formatCurrency(remaining)} aplicados neste aporte.`;
+      : `Confirmar resgate de ${formatCurrency(simulation.netRedemptionValue)}? Restam ${formatCurrency(remaining)} aplicados neste aporte.`;
     if (!confirm(msg)) return;
     setRedeeming(true);
     setError('');
@@ -182,7 +182,7 @@ export function InvestmentDetailPage() {
     setSimContributionId(contributionId);
     setSimulation(null);
     const row = rows.find((r) => r.id === contributionId);
-    if (row) setSimAmount(row.amount);
+    if (row) setSimAmount(row.performance.netRedemptionValue);
   }
 
   return (
@@ -333,8 +333,8 @@ export function InvestmentDetailPage() {
       <section className="panel">
         <h2>Resgatar</h2>
         <p className="muted" style={{ marginTop: '0.35rem' }}>
-          Informe quanto do valor aplicado você quer tirar. O rendimento proporcional, IOF e IR
-          entram na conta. O que sobrar continua rendendo neste aporte.
+          Informe quanto você quer receber na conta, como no banco. O IOF e o IR já saem desse
+          valor, e o que sobrar continua rendendo neste aporte.
         </p>
         {rows.length === 0 ? (
           <div className="empty">Nenhum aporte disponível para resgate.</div>
@@ -356,7 +356,7 @@ export function InvestmentDetailPage() {
                 </select>
               </div>
               <div className="field">
-                <label>Valor do principal</label>
+                <label>Valor a receber</label>
                 <input
                   type="number"
                   min="0.01"

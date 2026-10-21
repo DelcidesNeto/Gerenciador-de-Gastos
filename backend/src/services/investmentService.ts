@@ -14,7 +14,9 @@ import { todayIso } from '../utils/dates';
 import { roundMoney } from '../utils/money';
 import { CdiCacheService } from './cdi/cdiCacheService';
 import {
+  accumulateFactor,
   calculateContributionPerformance,
+  splitRedemption,
   type ContributionPerformance,
 } from './yieldService';
 
@@ -40,8 +42,6 @@ export type WithdrawalPreview = {
   projectedBusinessDays: number;
   lastKnownCdiDate: string | null;
 };
-
-const MIN_REMAINING = 0.01;
 
 export class InvestmentService {
   private cdi: CdiCacheService;
@@ -394,47 +394,58 @@ export class InvestmentService {
       throw new HttpError(400, 'Data de resgate anterior ao aporte');
     }
 
-    const requested = roundMoney(amount ?? contribution.amount);
-    if (requested > contribution.amount + 0.005) {
+    const input = {
+      amount: contribution.amount,
+      date: contribution.date,
+      cdiPercent: investment.cdiPercent,
+    };
+    const options = { projectUnpublished: redemptionDate > todayIso() };
+    const rateMap = await this.cdi.getRateMap(redemptionDate);
+    const full = calculateContributionPerformance(input, rateMap, redemptionDate, options);
+
+    const requested = roundMoney(amount ?? full.netRedemptionValue);
+    if (requested > full.netRedemptionValue + 0.005) {
       throw new HttpError(
         400,
-        `Valor maior que o principal do aporte (${roundMoney(contribution.amount).toFixed(2)})`,
+        `Valor maior que o disponível para resgate (${full.netRedemptionValue.toFixed(2)})`,
       );
     }
 
-    const remaining = roundMoney(contribution.amount - requested);
-    const fullRedemption = remaining < MIN_REMAINING;
-    const withdrawnPrincipal = fullRedemption ? contribution.amount : requested;
-
-    const rateMap = await this.cdi.getRateMap(redemptionDate);
-    const performance = calculateContributionPerformance(
-      {
-        amount: withdrawnPrincipal,
-        date: contribution.date,
-        cdiPercent: investment.cdiPercent,
-      },
-      rateMap,
-      redemptionDate,
-      { projectUnpublished: redemptionDate > todayIso() },
-    );
+    const fullRedemption = requested >= full.netRedemptionValue - 0.005;
+    const split = fullRedemption
+      ? {
+          principal: full.principal,
+          remainingPrincipal: 0,
+          grossYield: full.grossYield,
+          iof: full.iof,
+          incomeTax: full.incomeTax,
+          netYield: full.netYield,
+          netAmount: full.netRedemptionValue,
+        }
+      : splitRedemption(
+          contribution.amount,
+          accumulateFactor(input, rateMap, redemptionDate, options).factor,
+          full.daysHeld,
+          requested,
+        );
 
     return {
       investmentId,
       contribution,
       redemptionDate,
-      investedAmount: performance.principal,
-      remainingPrincipal: fullRedemption ? 0 : remaining,
+      investedAmount: split.principal,
+      remainingPrincipal: split.remainingPrincipal,
       fullRedemption,
-      grossYield: performance.grossYield,
-      iof: performance.iof,
-      incomeTax: performance.incomeTax,
-      netYield: performance.netYield,
-      netRedemptionValue: performance.netRedemptionValue,
-      daysHeld: performance.daysHeld,
-      iofRate: performance.iofRate,
-      incomeTaxRate: performance.incomeTaxRate,
-      projectedBusinessDays: performance.projectedBusinessDays,
-      lastKnownCdiDate: performance.lastKnownCdiDate,
+      grossYield: split.grossYield,
+      iof: split.iof,
+      incomeTax: split.incomeTax,
+      netYield: split.netYield,
+      netRedemptionValue: split.netAmount,
+      daysHeld: full.daysHeld,
+      iofRate: full.iofRate,
+      incomeTaxRate: full.incomeTaxRate,
+      projectedBusinessDays: full.projectedBusinessDays,
+      lastKnownCdiDate: full.lastKnownCdiDate,
     };
   }
 

@@ -58,6 +58,41 @@ export function calculateContributionPerformance(
   asOfDate: string,
   options: PerformanceOptions = {},
 ): ContributionPerformance {
+  const { factor, projectedBusinessDays, lastKnownCdiDate } = accumulateFactor(
+    input,
+    rateByDate,
+    asOfDate,
+    options,
+  );
+  const daysHeld = daysBetween(input.date, asOfDate);
+  const yields = splitYield(Math.max(0, input.amount * factor - input.amount), daysHeld);
+
+  return {
+    principal: roundMoney(input.amount),
+    startDate: input.date,
+    asOfDate,
+    daysHeld,
+    cdiPercent: input.cdiPercent,
+    grossYield: yields.grossYield,
+    iof: yields.iof,
+    iofRate: getIofRate(daysHeld),
+    incomeTax: yields.incomeTax,
+    incomeTaxRate: getIncomeTaxRate(daysHeld),
+    netYield: yields.netYield,
+    currentValue: roundMoney(input.amount + yields.grossYield),
+    netRedemptionValue: roundMoney(input.amount + yields.netYield),
+    projectedBusinessDays,
+    lastKnownCdiDate,
+  };
+}
+
+/** Fator acumulado do CDI de um aporte no intervalo [aporte, dataRef). */
+export function accumulateFactor(
+  input: ContributionYieldInput,
+  rateByDate: Map<string, number>,
+  asOfDate: string,
+  options: PerformanceOptions = {},
+) {
   if (asOfDate < input.date) {
     throw new Error('Data de referência não pode ser anterior ao aporte');
   }
@@ -88,26 +123,7 @@ export function calculateContributionPerformance(
     }
   }
 
-  const daysHeld = daysBetween(input.date, asOfDate);
-  const yields = splitYield(Math.max(0, input.amount * factor - input.amount), daysHeld);
-
-  return {
-    principal: roundMoney(input.amount),
-    startDate: input.date,
-    asOfDate,
-    daysHeld,
-    cdiPercent: input.cdiPercent,
-    grossYield: yields.grossYield,
-    iof: yields.iof,
-    iofRate: getIofRate(daysHeld),
-    incomeTax: yields.incomeTax,
-    incomeTaxRate: getIncomeTaxRate(daysHeld),
-    netYield: yields.netYield,
-    currentValue: roundMoney(input.amount + yields.grossYield),
-    netRedemptionValue: roundMoney(input.amount + yields.netYield),
-    projectedBusinessDays,
-    lastKnownCdiDate: lastKnown?.date ?? null,
-  };
+  return { factor, projectedBusinessDays, lastKnownCdiDate: lastKnown?.date ?? null };
 }
 
 /**
@@ -118,10 +134,7 @@ export function calculateContributionPerformance(
  */
 export function splitYield(grossYieldExact: number, daysHeld: number) {
   const grossCents = truncateCents(grossYieldExact);
-  const iofCents = truncateCents(calculateIOF(daysHeld, grossCents / 100));
-  const incomeTaxCents = truncateCents(
-    calculateIncomeTax(daysHeld, (grossCents - iofCents) / 100),
-  );
+  const { iofCents, incomeTaxCents } = taxCents(grossCents, daysHeld);
   const netCents = grossCents - iofCents - incomeTaxCents;
 
   return {
@@ -130,6 +143,66 @@ export function splitYield(grossYieldExact: number, daysHeld: number) {
     incomeTax: incomeTaxCents / 100,
     netYield: netCents / 100,
   };
+}
+
+/**
+ * Resgate parcial de um valor líquido, como no banco: o valor pedido é o que
+ * cai na conta. Busca o menor valor bruto (principal + rendimento) cujo líquido,
+ * após IOF e IR truncados, chega ao pedido. O principal consumido é a parte
+ * desse bruto que corresponde ao aporte (bruto / fator).
+ */
+export function splitRedemption(
+  principal: number,
+  factor: number,
+  daysHeld: number,
+  netAmount: number,
+) {
+  const principalCents = Math.round(principal * 100);
+  const targetCents = Math.round(netAmount * 100);
+
+  const redeem = (redeemedCents: number) => {
+    const remainingCents = Math.max(0, truncateCents(principal - redeemedCents / 100 / factor));
+    const principalOutCents = principalCents - remainingCents;
+    const yieldCents = Math.max(0, redeemedCents - principalOutCents);
+    const { iofCents, incomeTaxCents } = taxCents(yieldCents, daysHeld);
+    return {
+      remainingCents,
+      principalOutCents,
+      yieldCents,
+      iofCents,
+      incomeTaxCents,
+      netCents: redeemedCents - iofCents - incomeTaxCents,
+    };
+  };
+
+  // O líquido cresce 0 ou 1 centavo a cada centavo de bruto; parte de uma
+  // estimativa e ajusta até o menor bruto que atinge o pedido.
+  const yieldShare = 1 - 1 / factor;
+  const taxShare = getIofRate(daysHeld) + getIncomeTaxRate(daysHeld) * (1 - getIofRate(daysHeld));
+  let redeemedCents = Math.ceil(targetCents / (1 - taxShare * yieldShare));
+  while (redeem(redeemedCents).netCents < targetCents) redeemedCents += 1;
+  while (redeemedCents > targetCents && redeem(redeemedCents - 1).netCents >= targetCents) {
+    redeemedCents -= 1;
+  }
+
+  const r = redeem(redeemedCents);
+  return {
+    principal: r.principalOutCents / 100,
+    remainingPrincipal: r.remainingCents / 100,
+    grossYield: r.yieldCents / 100,
+    iof: r.iofCents / 100,
+    incomeTax: r.incomeTaxCents / 100,
+    netYield: (r.yieldCents - r.iofCents - r.incomeTaxCents) / 100,
+    netAmount: r.netCents / 100,
+  };
+}
+
+function taxCents(grossCents: number, daysHeld: number) {
+  const iofCents = truncateCents(calculateIOF(daysHeld, grossCents / 100));
+  const incomeTaxCents = truncateCents(
+    calculateIncomeTax(daysHeld, (grossCents - iofCents) / 100),
+  );
+  return { iofCents, incomeTaxCents };
 }
 
 /** Folga para erro de ponto flutuante (0,29 * 100 = 28,999...). */

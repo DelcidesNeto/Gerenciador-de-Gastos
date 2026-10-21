@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { calculateIncomeTax, getIncomeTaxRate } from '../src/services/tax/incomeTax';
 import { calculateIOF, getIofRate } from '../src/services/tax/iof';
-import { calculateContributionPerformance, splitYield } from '../src/services/yieldService';
+import {
+  accumulateFactor,
+  calculateContributionPerformance,
+  splitRedemption,
+  splitYield,
+} from '../src/services/yieldService';
 import { todayIso } from '../src/utils/dates';
 
 describe('IR regressivo', () => {
@@ -136,6 +141,50 @@ describe('rendimento por aporte', () => {
         expect(cents(r.grossYield) - cents(r.iof) - cents(r.incomeTax)).toBe(cents(r.netYield));
         expect(r.netYield).toBeGreaterThanOrEqual(0);
       }
+    }
+  });
+});
+
+describe('splitRedemption', () => {
+  const rates = new Map<string, number>(
+    ['07', '08', '09', '13', '14', '15', '16', '19'].map((d) => [`2026-10-${d}`, 0.00050788]),
+  );
+  const factorAt = (asOf: string) =>
+    accumulateFactor({ amount: 1, date: '2026-10-07', cdiPercent: 100 }, rates, asOf).factor;
+
+  it('resgata o valor líquido pedido e bate com o saldo do Inter', () => {
+    const first = splitRedemption(700, factorAt('2026-10-19'), 12, 26);
+    expect(first).toEqual({
+      principal: 25.96,
+      remainingPrincipal: 674.04,
+      grossYield: 0.09,
+      iof: 0.05,
+      incomeTax: 0,
+      netYield: 0.04,
+      netAmount: 26,
+    });
+
+    const second = splitRedemption(first.remainingPrincipal, factorAt('2026-10-20'), 13, 6);
+    expect(second.netAmount).toBe(6);
+    expect(second.remainingPrincipal).toBe(668.05);
+
+    const balance = calculateContributionPerformance(
+      { amount: second.remainingPrincipal, date: '2026-10-07', cdiPercent: 100 },
+      rates,
+      '2026-10-20',
+    );
+    expect(balance.netRedemptionValue).toBe(668.98);
+  });
+
+  it('principal + bruto − IOF − IR = valor recebido', () => {
+    for (const net of [0.01, 1, 6, 123.45, 650]) {
+      const r = splitRedemption(700, factorAt('2026-10-20'), 13, net);
+      const cents = (v: number) => Math.round(v * 100);
+      expect(r.netAmount).toBe(net);
+      expect(cents(r.principal) + cents(r.grossYield) - cents(r.iof) - cents(r.incomeTax)).toBe(
+        cents(net),
+      );
+      expect(cents(r.principal) + cents(r.remainingPrincipal)).toBe(70000);
     }
   });
 });

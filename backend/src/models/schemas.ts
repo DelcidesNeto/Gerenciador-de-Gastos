@@ -66,7 +66,7 @@ export const contributionSchema = z.object({
 export const simulateWithdrawalSchema = z.object({
   contributionId: z.string().uuid(),
   redemptionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  /** Principal a resgatar. Sem valor = resgate total do aporte. */
+  /** Valor líquido a receber. Sem valor = resgate total do aporte. */
   amount: z.number().positive().optional(),
 });
 

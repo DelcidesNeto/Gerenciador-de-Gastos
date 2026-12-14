@@ -124,7 +124,12 @@ export function InvestmentsPage() {
 
       {summary ? (
         <div className="grid-kpi">
-          <KpiCard label="Total investido" value={summary.totalInvested} />
+          <KpiCard
+            label="Saldo bruto"
+            value={summary.currentValue}
+            hint="Aportes + rendimento (como no banco)"
+          />
+          <KpiCard label="Valor aportado" value={summary.totalInvested} />
           <KpiCard label="Rendimento bruto" value={summary.grossYield} tone="positive" />
           <KpiCard label="Impostos (IOF + IR)" value={summary.taxes} />
           <KpiCard label="Valor líquido estimado" value={summary.netRedemptionValue} />

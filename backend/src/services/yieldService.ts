@@ -28,23 +28,15 @@ export type ContributionPerformance = {
   lastKnownCdiDate: string | null;
 };
 
-export type PerformanceOptions = {
-  /**
-   * Projeta dias úteis sem taxa publicada com a última taxa conhecida.
-   * Só faz sentido em simulação de data futura; no saldo atual, dia sem taxa
-   * publicada ainda não rendeu.
-   */
-  projectUnpublished?: boolean;
-};
-
 /**
  * Calcula rendimento de um aporte com base nas taxas DI diárias.
  *
  * Metodologia:
  * 1. Para cada dia civil no intervalo [aporte, dataRef):
  *    - se houver taxa DI publicada, aplica fator = 1 + di * (cdiPercent/100);
- *    - com `projectUnpublished`, dias úteis após a última publicação usam a
- *      última taxa conhecida.
+ *    - dias úteis após a última publicação usam a última taxa conhecida. O
+ *      banco credita o dia útil anterior antes de o BCB publicar a taxa, e o
+ *      dia de referência nunca entra, então o saldo de hoje não rende hoje.
  * 2. Rendimento bruto = principal * produto(fatores) − principal.
  * 3. IOF sobre rendimento (se < 30 dias).
  * 4. IR sobre (rendimento bruto − IOF), tabela regressiva.
@@ -56,13 +48,11 @@ export function calculateContributionPerformance(
   input: ContributionYieldInput,
   rateByDate: Map<string, number>,
   asOfDate: string,
-  options: PerformanceOptions = {},
 ): ContributionPerformance {
   const { factor, projectedBusinessDays, lastKnownCdiDate } = accumulateFactor(
     input,
     rateByDate,
     asOfDate,
-    options,
   );
   const daysHeld = daysBetween(input.date, asOfDate);
   const yields = splitYield(Math.max(0, input.amount * factor - input.amount), daysHeld);
@@ -91,7 +81,6 @@ export function accumulateFactor(
   input: ContributionYieldInput,
   rateByDate: Map<string, number>,
   asOfDate: string,
-  options: PerformanceOptions = {},
 ) {
   if (asOfDate < input.date) {
     throw new Error('Data de referência não pode ser anterior ao aporte');
@@ -112,12 +101,7 @@ export function accumulateFactor(
       continue;
     }
 
-    if (
-      options.projectUnpublished &&
-      lastKnown &&
-      iso > lastKnown.date &&
-      isWeekday(iso)
-    ) {
+    if (lastKnown && iso > lastKnown.date && isWeekday(iso)) {
       factor *= 1 + lastKnown.rate * pct;
       projectedBusinessDays += 1;
     }

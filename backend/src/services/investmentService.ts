@@ -399,9 +399,8 @@ export class InvestmentService {
       date: contribution.date,
       cdiPercent: investment.cdiPercent,
     };
-    const options = { projectUnpublished: redemptionDate > todayIso() };
     const rateMap = await this.cdi.getRateMap(redemptionDate);
-    const full = calculateContributionPerformance(input, rateMap, redemptionDate, options);
+    const full = calculateContributionPerformance(input, rateMap, redemptionDate);
 
     const requested = roundMoney(amount ?? full.netRedemptionValue);
     if (requested > full.netRedemptionValue + 0.005) {
@@ -424,7 +423,7 @@ export class InvestmentService {
         }
       : splitRedemption(
           contribution.amount,
-          accumulateFactor(input, rateMap, redemptionDate, options).factor,
+          accumulateFactor(input, rateMap, redemptionDate).factor,
           full.daysHeld,
           requested,
         );

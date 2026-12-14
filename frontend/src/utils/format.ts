@@ -38,6 +38,17 @@ export function todayIso(): string {
   return `${y}-${m}-${day}`;
 }
 
+/** Soma meses a uma data AAAA-MM-DD; dia 31 vira o último dia do mês de destino. */
+export function addMonthsIso(iso: string, months: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const target = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(
+    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  target.setUTCDate(Math.min(d, lastDay));
+  return target.toISOString().slice(0, 10);
+}
+
 export function currentMonth(): string {
   return todayIso().slice(0, 7);
 }

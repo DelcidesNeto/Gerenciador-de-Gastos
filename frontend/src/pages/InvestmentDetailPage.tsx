@@ -17,7 +17,7 @@ import {
   type Withdrawal,
   type WithdrawalPreview,
 } from '../services/investmentService';
-import { formatCurrency, formatDate, formatPercent, todayIso } from '../utils/format';
+import { addMonthsIso, formatCurrency, formatDate, formatPercent, todayIso } from '../utils/format';
 
 type ContributionRow = Contribution & { performance: Performance };
 
@@ -37,6 +37,14 @@ export function InvestmentDetailPage() {
   const [simAmount, setSimAmount] = useState(0);
   const [simulation, setSimulation] = useState<WithdrawalPreview | null>(null);
   const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([]);
+  const [projDate, setProjDate] = useState(() => addMonthsIso(todayIso(), 6));
+  const [projecting, setProjecting] = useState(false);
+  const [projection, setProjection] = useState<{
+    asOfDate: string;
+    summary: SummaryTotals;
+    projectedDays: number;
+    lastKnownCdiDate: string | null;
+  } | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -56,6 +64,7 @@ export function InvestmentDetailPage() {
       setRows(data.contributions);
       setSummary(data.summary);
       setWithdrawals(history.items);
+      setProjection(null);
       const stillExists = data.contributions.some((c) => c.id === simContributionId);
       const nextId = stillExists ? simContributionId : data.contributions[0]?.id ?? '';
       setSimContributionId(nextId);
@@ -176,6 +185,31 @@ export function InvestmentDetailPage() {
     } finally {
       setRedeeming(false);
     }
+  }
+
+  async function runProjection(target: string) {
+    setProjDate(target);
+    setProjecting(true);
+    setError('');
+    try {
+      const data = await investmentPerformance(id, target);
+      const perfs = data.contributions.map((c) => c.performance);
+      setProjection({
+        asOfDate: data.asOfDate,
+        summary: data.summary,
+        projectedDays: Math.max(0, ...perfs.map((p) => p.projectedBusinessDays ?? 0)),
+        lastKnownCdiDate: perfs.find((p) => p.lastKnownCdiDate)?.lastKnownCdiDate ?? null,
+      });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Erro ao calcular a projeção');
+    } finally {
+      setProjecting(false);
+    }
+  }
+
+  function onProject(e: FormEvent) {
+    e.preventDefault();
+    return runProjection(projDate);
   }
 
   function onSelectContribution(contributionId: string) {
@@ -329,6 +363,82 @@ export function InvestmentDetailPage() {
           </div>
         )}
       </section>
+
+      {rows.length > 0 ? (
+        <section className="panel">
+          <h2>Quanto vou ter</h2>
+          <p className="muted" style={{ marginTop: '0.35rem' }}>
+            Escolha uma data e veja quanto o investimento inteiro terá rendido se você resgatar
+            tudo nesse dia, já com IOF e IR descontados.
+          </p>
+          <form
+            className="stack"
+            onSubmit={(e) => void onProject(e)}
+            style={{ marginTop: '0.8rem' }}
+          >
+            <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <div className="field">
+                <label>Data</label>
+                <input
+                  type="date"
+                  required
+                  min={todayIso()}
+                  value={projDate}
+                  onChange={(e) => {
+                    setProjDate(e.target.value);
+                    setProjection(null);
+                  }}
+                />
+              </div>
+              {[3, 6, 12, 24].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void runProjection(addMonthsIso(todayIso(), m))}
+                >
+                  +{m} meses
+                </button>
+              ))}
+              <button className="btn" type="submit" disabled={projecting}>
+                {projecting ? 'Calculando…' : 'Calcular'}
+              </button>
+            </div>
+          </form>
+
+          {projection ? (
+            <div className="stack" style={{ marginTop: '1.2rem' }}>
+              <p>
+                Em <strong>{formatDate(projection.asOfDate)}</strong> você terá:
+              </p>
+              <ul style={{ paddingLeft: '1.1rem', lineHeight: 1.8 }}>
+                <li>Total aplicado: {formatCurrency(projection.summary.totalInvested)}</li>
+                <li>Saldo bruto: {formatCurrency(projection.summary.currentValue)}</li>
+                <li>Rendimento bruto: {formatCurrency(projection.summary.grossYield)}</li>
+                <li>
+                  Impostos (IOF + IR): {formatCurrency(projection.summary.taxes)}
+                </li>
+                <li>Rendimento líquido: {formatCurrency(projection.summary.netYield)}</li>
+                <li>
+                  <strong>
+                    Você recebe resgatando tudo:{' '}
+                    {formatCurrency(projection.summary.netRedemptionValue)}
+                  </strong>
+                </li>
+              </ul>
+              {projection.projectedDays > 0 ? (
+                <p className="muted">
+                  Estimativa: o CDI futuro é desconhecido, então os dias após{' '}
+                  {projection.lastKnownCdiDate
+                    ? formatDate(projection.lastKnownCdiDate)
+                    : 'a última taxa publicada'}{' '}
+                  usam a última taxa CDI conhecida, como se ela ficasse igual até lá.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       <section className="panel">
         <h2>Resgatar</h2>

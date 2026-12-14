@@ -73,14 +73,13 @@ describe('rendimento por aporte', () => {
     expect(half.grossYield).toBeCloseTo(full.grossYield / 2, 4);
   });
 
-  it('projeta CDI em dias úteis futuros sem taxa publicada, só em simulação', () => {
+  it('projeta CDI em dias úteis sem taxa publicada', () => {
     // última taxa sexta 07/08; simula resgate na quarta 12/08
     const rates = new Map<string, number>([['2026-08-07', 0.0005]]);
     const result = calculateContributionPerformance(
       { amount: 100, date: '2026-08-07', cdiPercent: 100 },
       rates,
       '2026-08-12',
-      { projectUnpublished: true },
     );
     // dias no intervalo [07, 12): 07(sex usa 0.0005), 08(sab skip), 09(dom skip),
     // 10(seg proj), 11(ter proj) => 3 fatores
@@ -90,20 +89,39 @@ describe('rendimento por aporte', () => {
     expect(result.netRedemptionValue).toBeGreaterThan(100);
   });
 
-  it('não rende enquanto a taxa do dia não foi publicada (aporte de R$ 700)', () => {
-    // Última taxa publicada: 06/10. Aporte em 07/10, consultado em 08/10.
-    const rates = new Map<string, number>([['2026-10-06', 0.00051]]);
+  it('aporte feito hoje não rende hoje (aporte de R$ 700)', () => {
+    const rates = new Map<string, number>([['2026-10-06', 0.00050788]]);
     const result = calculateContributionPerformance(
       { amount: 700, date: '2026-10-07', cdiPercent: 100 },
       rates,
-      '2026-10-08',
+      '2026-10-07',
     );
     expect(result.projectedBusinessDays).toBe(0);
     expect(result.grossYield).toBe(0);
-    expect(result.iof).toBe(0);
-    expect(result.incomeTax).toBe(0);
-    expect(result.netYield).toBe(0);
     expect(result.netRedemptionValue).toBe(700);
+  });
+
+  it('credita o dia útil anterior antes de o BCB publicar a taxa, como o Inter', () => {
+    // Casamento em 07/11 (sábado): taxa de sexta 06/11 ainda não publicada.
+    const rates = new Map<string, number>();
+    for (const d of ['10-07', '10-08', '10-09', '10-13', '10-14', '10-15', '10-16', '10-19',
+      '10-20', '10-21', '10-22', '10-23', '10-26', '10-27', '10-28', '10-29', '10-30',
+      '11-03', '11-04', '11-05']) {
+      rates.set(`2026-${d}`, 0.00050788);
+    }
+    const old = calculateContributionPerformance(
+      { amount: 618.57, date: '2026-10-07', cdiPercent: 100 },
+      rates,
+      '2026-11-07',
+    );
+    const today = calculateContributionPerformance(
+      { amount: 131.53, date: '2026-11-07', cdiPercent: 100 },
+      rates,
+      '2026-11-07',
+    );
+    expect(old.projectedBusinessDays).toBe(1);
+    expect(old.currentValue + today.currentValue).toBeCloseTo(756.73, 2);
+    expect(old.netRedemptionValue + today.netRedemptionValue).toBeCloseTo(755.24, 2);
   });
 
   it('bate com o Inter após a publicação da taxa do dia do aporte', () => {

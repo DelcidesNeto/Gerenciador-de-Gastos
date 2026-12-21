@@ -1,5 +1,17 @@
 import { apiRequest } from './apiClient';
 
+/** Instituições aceitas pela API (backend/src/services/institutions.ts). */
+export type InstitutionId = 'inter' | 'nubank';
+
+export const INSTITUTIONS: Array<{ id: InstitutionId; name: string }> = [
+  { id: 'inter', name: 'Banco Inter' },
+  { id: 'nubank', name: 'Nubank' },
+];
+
+export function institutionName(id: string | undefined): string {
+  return INSTITUTIONS.find((i) => i.id === id)?.name ?? 'Banco Inter';
+}
+
 export type Contribution = {
   id: string;
   amount: number;
@@ -11,6 +23,7 @@ export type Investment = {
   id: string;
   name: string;
   type: 'cdi_percent';
+  institution: InstitutionId;
   cdiPercent: number;
   contributions: Contribution[];
   createdAt: string;
@@ -90,6 +103,7 @@ export async function listInvestments() {
 
 export async function createInvestment(input: {
   name: string;
+  institution: InstitutionId;
   cdiPercent: number;
   contributions?: Array<{ amount: number; date: string }>;
 }) {
@@ -99,7 +113,10 @@ export async function createInvestment(input: {
   });
 }
 
-export async function updateInvestment(id: string, input: { name?: string; cdiPercent?: number }) {
+export async function updateInvestment(
+  id: string,
+  input: { name?: string; institution?: InstitutionId; cdiPercent?: number },
+) {
   return apiRequest<{ item: Investment }>(`/investments/${id}`, {
     method: 'PUT',
     body: JSON.stringify(input),
@@ -141,7 +158,13 @@ export async function removeContribution(id: string, contributionId: string) {
 export async function investmentPerformance(id: string, asOf?: string) {
   const q = asOf ? `?asOf=${asOf}` : '';
   return apiRequest<{
-    investment: { id: string; name: string; cdiPercent: number; type: string };
+    investment: {
+      id: string;
+      name: string;
+      cdiPercent: number;
+      type: string;
+      institution: InstitutionId;
+    };
     asOfDate: string;
     contributions: Array<Contribution & { performance: Performance }>;
     summary: SummaryTotals;
@@ -152,7 +175,13 @@ export async function investmentsSummary(asOf?: string) {
   const q = asOf ? `?asOf=${asOf}` : '';
   return apiRequest<{
     asOfDate: string;
-    investments: Array<{ id: string; name: string; cdiPercent: number; summary: SummaryTotals }>;
+    investments: Array<{
+      id: string;
+      name: string;
+      institution: InstitutionId;
+      cdiPercent: number;
+      summary: SummaryTotals;
+    }>;
     summary: SummaryTotals;
   }>(`/investments/summary${q}`);
 }

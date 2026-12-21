@@ -13,6 +13,7 @@ import { randomId } from '../utils/crypto';
 import { todayIso } from '../utils/dates';
 import { roundMoney } from '../utils/money';
 import { CdiCacheService } from './cdi/cdiCacheService';
+import { getInstitutionRules, type InstitutionId } from './institutions';
 import {
   accumulateFactor,
   calculateContributionPerformance,
@@ -78,6 +79,7 @@ export class InvestmentService {
     userId: string,
     input: {
       name: string;
+      institution: InstitutionId;
       cdiPercent: number;
       contributions?: Array<{ amount: number; date: string }>;
     },
@@ -94,9 +96,17 @@ export class InvestmentService {
     const stmts = [
       this.env.DB.prepare(
         `INSERT INTO investments
-          (id, user_id, name, type, cdi_percent, created_at, updated_at, version)
-         VALUES (?, ?, ?, 'cdi_percent', ?, ?, ?, 1)`,
-      ).bind(investmentId, userId, input.name.trim(), input.cdiPercent, now, now),
+          (id, user_id, name, type, institution, cdi_percent, created_at, updated_at, version)
+         VALUES (?, ?, ?, 'cdi_percent', ?, ?, ?, ?, 1)`,
+      ).bind(
+        investmentId,
+        userId,
+        input.name.trim(),
+        input.institution,
+        input.cdiPercent,
+        now,
+        now,
+      ),
       ...contributions.map((c) =>
         this.env.DB.prepare(
           `INSERT INTO contributions (id, investment_id, amount, date, created_at)
@@ -110,6 +120,7 @@ export class InvestmentService {
       id: investmentId,
       name: input.name.trim(),
       type: 'cdi_percent',
+      institution: input.institution,
       cdiPercent: input.cdiPercent,
       contributions,
       createdAt: now,
@@ -121,22 +132,31 @@ export class InvestmentService {
   async update(
     userId: string,
     id: string,
-    patch: { name?: string; cdiPercent?: number },
+    patch: { name?: string; institution?: InstitutionId; cdiPercent?: number },
   ): Promise<Investment> {
     const current = await this.get(userId, id);
     const updated: Investment = {
       ...current,
       name: patch.name?.trim() ?? current.name,
+      institution: patch.institution ?? current.institution,
       cdiPercent: patch.cdiPercent ?? current.cdiPercent,
       updatedAt: new Date().toISOString(),
       version: current.version + 1,
     };
     await this.env.DB.prepare(
       `UPDATE investments
-       SET name = ?, cdi_percent = ?, updated_at = ?, version = ?
+       SET name = ?, institution = ?, cdi_percent = ?, updated_at = ?, version = ?
        WHERE id = ? AND user_id = ?`,
     )
-      .bind(updated.name, updated.cdiPercent, updated.updatedAt, updated.version, id, userId)
+      .bind(
+        updated.name,
+        updated.institution,
+        updated.cdiPercent,
+        updated.updatedAt,
+        updated.version,
+        id,
+        userId,
+      )
       .run();
     return updated;
   }
@@ -240,12 +260,14 @@ export class InvestmentService {
   async performance(userId: string, id: string, asOfDate = todayIso()) {
     const investment = await this.get(userId, id);
     const rateMap = await this.cdi.getRateMap(asOfDate);
+    const rules = getInstitutionRules(investment.institution);
     const contributions: ContributionWithPerformance[] = investment.contributions.map((c) => ({
       ...c,
       performance: calculateContributionPerformance(
         { amount: c.amount, date: c.date, cdiPercent: investment.cdiPercent },
         rateMap,
         asOfDate,
+        rules,
       ),
     }));
 
@@ -255,6 +277,7 @@ export class InvestmentService {
         name: investment.name,
         cdiPercent: investment.cdiPercent,
         type: investment.type,
+        institution: investment.institution,
       },
       asOfDate,
       contributions,
@@ -267,17 +290,20 @@ export class InvestmentService {
     const rateMap = await this.cdi.getRateMap(asOfDate);
     const allPerformances: ContributionPerformance[] = [];
     const perInvestment = investments.map((inv) => {
+      const rules = getInstitutionRules(inv.institution);
       const performances = inv.contributions.map((c) =>
         calculateContributionPerformance(
           { amount: c.amount, date: c.date, cdiPercent: inv.cdiPercent },
           rateMap,
           asOfDate,
+          rules,
         ),
       );
       allPerformances.push(...performances);
       return {
         id: inv.id,
         name: inv.name,
+        institution: inv.institution,
         cdiPercent: inv.cdiPercent,
         summary: summarize(performances),
       };
@@ -400,7 +426,8 @@ export class InvestmentService {
       cdiPercent: investment.cdiPercent,
     };
     const rateMap = await this.cdi.getRateMap(redemptionDate);
-    const full = calculateContributionPerformance(input, rateMap, redemptionDate);
+    const rules = getInstitutionRules(investment.institution);
+    const full = calculateContributionPerformance(input, rateMap, redemptionDate, rules);
 
     const requested = roundMoney(amount ?? full.netRedemptionValue);
     if (requested > full.netRedemptionValue + 0.005) {
@@ -426,6 +453,7 @@ export class InvestmentService {
           accumulateFactor(input, rateMap, redemptionDate).factor,
           full.daysHeld,
           requested,
+          rules,
         );
 
     return {

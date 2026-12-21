@@ -6,6 +6,7 @@ import type {
   UserRole,
   Withdrawal,
 } from '../models/schemas';
+import { DEFAULT_INSTITUTION, isInstitutionId } from '../services/institutions';
 
 export type UserRow = {
   id: string;
@@ -37,6 +38,7 @@ export type InvestmentRow = {
   user_id: string;
   name: string;
   type: string;
+  institution: string;
   cdi_percent: number;
   created_at: string;
   updated_at: string;
@@ -134,6 +136,7 @@ export function investmentFromRow(
     id: row.id,
     name: row.name,
     type: (row.type as Investment['type']) || 'cdi_percent',
+    institution: isInstitutionId(row.institution) ? row.institution : DEFAULT_INSTITUTION,
     cdiPercent: row.cdi_percent,
     contributions,
     createdAt: row.created_at,

@@ -11,7 +11,10 @@ import {
   simulateWithdrawal,
   updateContribution,
   updateInvestment,
+  INSTITUTIONS,
+  institutionName,
   type Contribution,
+  type InstitutionId,
   type Performance,
   type SummaryTotals,
   type Withdrawal,
@@ -25,7 +28,9 @@ export function InvestmentDetailPage() {
   const { id = '' } = useParams();
   const [name, setName] = useState('');
   const [cdiPercent, setCdiPercent] = useState(100);
+  const [institution, setInstitution] = useState<InstitutionId>('inter');
   const [editName, setEditName] = useState('');
+  const [editInstitution, setEditInstitution] = useState<InstitutionId>('inter');
   const [editCdiPercent, setEditCdiPercent] = useState(100);
   const [rows, setRows] = useState<ContributionRow[]>([]);
   const [summary, setSummary] = useState<SummaryTotals | null>(null);
@@ -59,7 +64,9 @@ export function InvestmentDetailPage() {
       const history = await listWithdrawals(id).catch(() => ({ items: [] as Withdrawal[] }));
       setName(data.investment.name);
       setCdiPercent(data.investment.cdiPercent);
+      setInstitution(data.investment.institution);
       setEditName(data.investment.name);
+      setEditInstitution(data.investment.institution);
       setEditCdiPercent(data.investment.cdiPercent);
       setRows(data.contributions);
       setSummary(data.summary);
@@ -102,7 +109,11 @@ export function InvestmentDetailPage() {
     setSavingMeta(true);
     setError('');
     try {
-      await updateInvestment(id, { name: editName, cdiPercent: editCdiPercent });
+      await updateInvestment(id, {
+        name: editName,
+        institution: editInstitution,
+        cdiPercent: editCdiPercent,
+      });
       await refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Erro ao salvar investimento');
@@ -227,7 +238,10 @@ export function InvestmentDetailPage() {
             <Link to="/investimentos">← Voltar</Link>
           </p>
           <h1>{name || 'Investimento'}</h1>
-          <p>{cdiPercent}% do CDI — cada aporte rende de forma independente.</p>
+          <p>
+            {institutionName(institution)} · {cdiPercent}% do CDI — cada aporte rende de forma
+            independente.
+          </p>
         </div>
       </header>
 
@@ -249,6 +263,19 @@ export function InvestmentDetailPage() {
           <div className="field" style={{ flex: 2, minWidth: 160 }}>
             <label>Nome</label>
             <input required value={editName} onChange={(e) => setEditName(e.target.value)} />
+          </div>
+          <div className="field" style={{ flex: 1, minWidth: 140 }}>
+            <label>Banco</label>
+            <select
+              value={editInstitution}
+              onChange={(e) => setEditInstitution(e.target.value as InstitutionId)}
+            >
+              {INSTITUTIONS.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="field" style={{ flex: 1, minWidth: 120 }}>
             <label>% do CDI</label>

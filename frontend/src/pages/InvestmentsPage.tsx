@@ -6,9 +6,12 @@ import {
   createInvestment,
   deleteInvestment,
   getCdiStatus,
+  INSTITUTIONS,
+  institutionName,
   investmentsSummary,
   listInvestments,
   updateInvestment,
+  type InstitutionId,
   type Investment,
   type SummaryTotals,
 } from '../services/investmentService';
@@ -20,6 +23,7 @@ export function InvestmentsPage() {
   const [cdiInfo, setCdiInfo] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
+  const [institution, setInstitution] = useState<InstitutionId>('inter');
   const [cdiPercent, setCdiPercent] = useState(100);
   const [firstAmount, setFirstAmount] = useState(0);
   const [firstDate, setFirstDate] = useState(todayIso());
@@ -57,6 +61,7 @@ export function InvestmentsPage() {
   function resetForm() {
     setEditingId(null);
     setName('');
+    setInstitution('inter');
     setCdiPercent(100);
     setFirstAmount(0);
     setFirstDate(todayIso());
@@ -65,6 +70,7 @@ export function InvestmentsPage() {
   function startEdit(item: Investment) {
     setEditingId(item.id);
     setName(item.name);
+    setInstitution(item.institution);
     setCdiPercent(item.cdiPercent);
     document.getElementById('investment-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -75,10 +81,11 @@ export function InvestmentsPage() {
     setError('');
     try {
       if (editingId) {
-        await updateInvestment(editingId, { name, cdiPercent });
+        await updateInvestment(editingId, { name, institution, cdiPercent });
       } else {
         await createInvestment({
           name,
+          institution,
           cdiPercent,
           contributions:
             firstAmount > 0 ? [{ amount: Number(firstAmount), date: firstDate }] : [],
@@ -150,6 +157,19 @@ export function InvestmentsPage() {
               />
             </div>
             <div className="field">
+              <label>Banco</label>
+              <select
+                value={institution}
+                onChange={(e) => setInstitution(e.target.value as InstitutionId)}
+              >
+                {INSTITUTIONS.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
               <label>% do CDI</label>
               <input
                 type="number"
@@ -211,6 +231,7 @@ export function InvestmentsPage() {
               <thead>
                 <tr>
                   <th>Nome</th>
+                  <th>Banco</th>
                   <th>% CDI</th>
                   <th>Aportes</th>
                   <th>Principal</th>
@@ -223,6 +244,7 @@ export function InvestmentsPage() {
                   return (
                     <tr key={item.id}>
                       <td>{item.name}</td>
+                      <td>{institutionName(item.institution)}</td>
                       <td>{item.cdiPercent}%</td>
                       <td>{item.contributions.length}</td>
                       <td>{formatCurrency(principal)}</td>

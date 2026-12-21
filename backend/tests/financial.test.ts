@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getInstitutionRules, isInstitutionId } from '../src/services/institutions';
 import { calculateIncomeTax, getIncomeTaxRate } from '../src/services/tax/incomeTax';
 import { calculateIOF, getIofRate } from '../src/services/tax/iof';
 import {
@@ -225,6 +226,91 @@ describe('splitYield', () => {
       incomeTax: 0.06,
       netYield: 0.23,
     });
+  });
+});
+
+describe('regras por instituição', () => {
+  const inter = getInstitutionRules('inter');
+  const nubank = getInstitutionRules('nubank');
+
+  it('investimento sem banco ou com banco desconhecido usa o Inter', () => {
+    expect(getInstitutionRules(undefined)).toBe(inter);
+    expect(getInstitutionRules(null)).toBe(inter);
+    expect(getInstitutionRules('banco-x')).toBe(inter);
+    expect(isInstitutionId('nubank')).toBe(true);
+    expect(isInstitutionId('banco-x')).toBe(false);
+  });
+
+  it('sem regra informada, o cálculo é o do Inter', () => {
+    expect(splitYield(2.338979, 7)).toEqual(splitYield(2.338979, 7, inter));
+  });
+
+  // Caixinha Turbo do Nubank: R$ 800 a 115% do CDI aplicados em 14/12/2026.
+  // CDI publicado pelo BCB em 14 a 18/12: 0,050788% a.d. Em 21/12 são 5 dias
+  // úteis, e o bruto exato é 800 × (1 + 0,00050788 × 1,15)^5 − 800 = 2,338979.
+  const dec = new Map<string, number>(
+    ['14', '15', '16', '17', '18'].map((d) => [`2026-12-${d}`, 0.00050788]),
+  );
+  const caixinha = { amount: 800, date: '2026-12-14', cdiPercent: 115 };
+
+  it('Nubank arredonda o bruto no centavo: 2,338979 → 2,34 (Inter trunca: 2,33)', () => {
+    const nu = calculateContributionPerformance(caixinha, dec, '2026-12-21', nubank);
+    const int = calculateContributionPerformance(caixinha, dec, '2026-12-21', inter);
+    expect(nu.grossYield).toBe(2.34);
+    expect(int.grossYield).toBe(2.33);
+    expect(nu.currentValue).toBe(802.34);
+    // 7 dias corridos: IOF 76% de 2,34 = 1,7784 → 1,77; IR 22,5% de 0,57 = 0,128 → 0,12
+    expect(nu.iof).toBe(1.77);
+    expect(nu.incomeTax).toBe(0.12);
+    expect(nu.netYield).toBe(0.45);
+    expect(nu.netRedemptionValue).toBe(800.45);
+  });
+
+  it('mesmo resultado quando as taxas de dezembro ainda são projetadas', () => {
+    const onlyNov = new Map<string, number>([['2026-11-25', 0.00050788]]);
+    const nu = calculateContributionPerformance(caixinha, onlyNov, '2026-12-21', nubank);
+    expect(nu.projectedBusinessDays).toBe(5);
+    expect(nu.grossYield).toBe(2.34);
+  });
+
+  it('meio centavo arredonda para cima, sem erro de ponto flutuante', () => {
+    expect(nubank.grossYieldCents(0.005)).toBe(1);
+    expect(nubank.grossYieldCents(0.0049999)).toBe(0);
+    expect(nubank.grossYieldCents(1.145)).toBe(115);
+    expect(nubank.grossYieldCents(0.29)).toBe(29);
+    expect(inter.grossYieldCents(1.149999)).toBe(114);
+  });
+
+  it('Nubank: bruto − IOF − IR = líquido e saldo = aporte + bruto', () => {
+    const rates = new Map<string, number>();
+    for (let d = 1; d <= 28; d++) rates.set(`2026-08-${String(d).padStart(2, '0')}`, 0.000537);
+    const cents = (v: number) => Math.round(v * 100);
+    for (const amount of [0.5, 13.37, 800, 1234.56, 99999.99]) {
+      for (const asOf of ['2026-08-02', '2026-08-05', '2026-08-15', '2026-08-29']) {
+        const r = calculateContributionPerformance(
+          { amount, date: '2026-08-01', cdiPercent: 115 },
+          rates,
+          asOf,
+          nubank,
+        );
+        expect(cents(r.grossYield) - cents(r.iof) - cents(r.incomeTax)).toBe(cents(r.netYield));
+        expect(cents(r.currentValue)).toBe(cents(amount) + cents(r.grossYield));
+        expect(cents(r.netRedemptionValue)).toBe(cents(amount) + cents(r.netYield));
+      }
+    }
+  });
+
+  it('Nubank: resgate parcial entrega o valor pedido e fecha em centavos', () => {
+    const factor = accumulateFactor(caixinha, dec, '2026-12-21').factor;
+    const cents = (v: number) => Math.round(v * 100);
+    for (const net of [0.01, 1, 100, 400.2]) {
+      const r = splitRedemption(800, factor, 7, net, nubank);
+      expect(r.netAmount).toBe(net);
+      expect(cents(r.principal) + cents(r.grossYield) - cents(r.iof) - cents(r.incomeTax)).toBe(
+        cents(net),
+      );
+      expect(cents(r.principal) + cents(r.remainingPrincipal)).toBe(80000);
+    }
   });
 });
 

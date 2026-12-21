@@ -1,5 +1,6 @@
 import { daysBetween } from '../utils/dates';
-import { roundMoney } from '../utils/money';
+import { roundMoney, truncateCents } from '../utils/money';
+import { INTER_RULES, type InstitutionRules } from './institutions';
 import { calculateIncomeTax, getIncomeTaxRate } from './tax/incomeTax';
 import { calculateIOF, getIofRate } from './tax/iof';
 
@@ -42,12 +43,16 @@ export type ContributionPerformance = {
  * 4. IR sobre (rendimento bruto − IOF), tabela regressiva.
  * 5. Líquido = bruto − IOF − IR, fechado em centavos (ver `splitYield`).
  *
+ * Os passos 1 a 4 valem para qualquer instituição; a passagem para centavos
+ * segue a regra do banco do investimento (`rules`, padrão Inter).
+ *
  * Finais de semana / feriados históricos sem publicação não alteram o fator.
  */
 export function calculateContributionPerformance(
   input: ContributionYieldInput,
   rateByDate: Map<string, number>,
   asOfDate: string,
+  rules: InstitutionRules = INTER_RULES,
 ): ContributionPerformance {
   const { factor, projectedBusinessDays, lastKnownCdiDate } = accumulateFactor(
     input,
@@ -55,7 +60,11 @@ export function calculateContributionPerformance(
     asOfDate,
   );
   const daysHeld = daysBetween(input.date, asOfDate);
-  const yields = splitYield(Math.max(0, input.amount * factor - input.amount), daysHeld);
+  const yields = splitYield(
+    Math.max(0, input.amount * factor - input.amount),
+    daysHeld,
+    rules,
+  );
 
   return {
     principal: roundMoney(input.amount),
@@ -111,14 +120,19 @@ export function accumulateFactor(
 }
 
 /**
- * Converte o rendimento exato em centavos pelo critério dos bancos (Inter):
- * o bruto é truncado, o IOF incide sobre o bruto truncado e o IR sobre
- * (bruto − IOF), ambos também truncados. O líquido sai por subtração, para que
- * bruto − IOF − IR = líquido sempre feche nos valores exibidos.
+ * Converte o rendimento exato em centavos pelo critério do banco: o bruto passa
+ * para centavos pela regra da instituição (o Inter trunca, o Nubank arredonda),
+ * o IOF incide sobre esse bruto em centavos e o IR sobre (bruto − IOF). O
+ * líquido sai por subtração, para que bruto − IOF − IR = líquido sempre feche
+ * nos valores exibidos.
  */
-export function splitYield(grossYieldExact: number, daysHeld: number) {
-  const grossCents = truncateCents(grossYieldExact);
-  const { iofCents, incomeTaxCents } = taxCents(grossCents, daysHeld);
+export function splitYield(
+  grossYieldExact: number,
+  daysHeld: number,
+  rules: InstitutionRules = INTER_RULES,
+) {
+  const grossCents = rules.grossYieldCents(grossYieldExact);
+  const { iofCents, incomeTaxCents } = taxCents(grossCents, daysHeld, rules);
   const netCents = grossCents - iofCents - incomeTaxCents;
 
   return {
@@ -140,6 +154,7 @@ export function splitRedemption(
   factor: number,
   daysHeld: number,
   netAmount: number,
+  rules: InstitutionRules = INTER_RULES,
 ) {
   const principalCents = Math.round(principal * 100);
   const targetCents = Math.round(netAmount * 100);
@@ -148,7 +163,7 @@ export function splitRedemption(
     const remainingCents = Math.max(0, truncateCents(principal - redeemedCents / 100 / factor));
     const principalOutCents = principalCents - remainingCents;
     const yieldCents = Math.max(0, redeemedCents - principalOutCents);
-    const { iofCents, incomeTaxCents } = taxCents(yieldCents, daysHeld);
+    const { iofCents, incomeTaxCents } = taxCents(yieldCents, daysHeld, rules);
     return {
       remainingCents,
       principalOutCents,
@@ -181,17 +196,12 @@ export function splitRedemption(
   };
 }
 
-function taxCents(grossCents: number, daysHeld: number) {
-  const iofCents = truncateCents(calculateIOF(daysHeld, grossCents / 100));
-  const incomeTaxCents = truncateCents(
+function taxCents(grossCents: number, daysHeld: number, rules: InstitutionRules) {
+  const iofCents = rules.taxCents(calculateIOF(daysHeld, grossCents / 100));
+  const incomeTaxCents = rules.taxCents(
     calculateIncomeTax(daysHeld, (grossCents - iofCents) / 100),
   );
   return { iofCents, incomeTaxCents };
-}
-
-/** Folga para erro de ponto flutuante (0,29 * 100 = 28,999...). */
-function truncateCents(value: number): number {
-  return Math.floor(value * 100 + 1e-6);
 }
 
 function isWeekday(iso: string): boolean {

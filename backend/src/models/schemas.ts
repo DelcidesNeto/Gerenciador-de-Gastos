@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { DEFAULT_INSTITUTION, INSTITUTION_IDS, type InstitutionId } from '../services/institutions';
+
+const institutionSchema = z.enum(INSTITUTION_IDS);
 
 export const registerSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -41,6 +44,7 @@ export const categoriesReplaceSchema = z.object({
 
 export const investmentSchema = z.object({
   name: z.string().trim().min(1).max(120),
+  institution: institutionSchema.optional().default(DEFAULT_INSTITUTION),
   cdiPercent: z.number().positive().max(500),
   contributions: z
     .array(
@@ -55,6 +59,7 @@ export const investmentSchema = z.object({
 
 export const investmentUpdateSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
+  institution: institutionSchema.optional(),
   cdiPercent: z.number().positive().max(500).optional(),
 });
 
@@ -141,6 +146,8 @@ export type Investment = {
   id: string;
   name: string;
   type: 'cdi_percent';
+  /** Banco do investimento: define a regra de cálculo (ver services/institutions). */
+  institution: InstitutionId;
   cdiPercent: number;
   contributions: Contribution[];
   createdAt: string;
